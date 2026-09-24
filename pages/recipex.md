@@ -138,6 +138,54 @@ var editModel = (FTOptix.RecipeX.EditModel)InformationModel.Get(createResult.Edi
 
 Edit Model instances can be programmatically created and/or interacted with as shown in the examples below.
 
+### The Schema Editor (Design Time)
+
+> [!NOTE]
+> `RecipeSchema.Editor` is available starting from FactoryTalk Optix 1.8.x. It is **design-time only**: use it from a Design Time NetLogic to configure which items and data items belong to a recipe schema. It does not run at runtime.
+
+`RecipeSchema.Editor` returns a `RecipeSchemaEditor` that builds the item structure of a recipe schema in code, instead of using the Studio schema editor UI. Browse paths passed to it are relative to the schema's `TargetNode`, exactly like `ItemRelativeBrowsePath`/`DataItemRelativeBrowsePath` described above.
+
+```csharp
+var editor = recipeSchema.Editor;
+```
+
+#### RecipeItemToAdd
+
+Describes one item to add to the schema: either its full subtree, or a selected subset of its data items.
+
+```csharp
+public struct RecipeItemToAdd
+{
+    public string[] ItemBrowsePath { get; set; }           // Path to the item, relative to TargetNode
+    public string[][] DataItemsBrowsePaths { get; set; }   // Selected data items; null = full subtree
+}
+```
+
+- `new RecipeItemToAdd(itemBrowsePath)` — imports the item and its **entire** subtree of data items.
+- `new RecipeItemToAdd(itemBrowsePath, dataItemsBrowsePaths)` — imports **only** the listed data items.
+
+#### SchemaEditorResultCode
+
+Result code returned by `RecipeSchemaEditor` methods.
+
+```csharp
+public enum SchemaEditorResultCode
+{
+    Success = 0,
+    ItemNotFoundInTree = 1,
+    UnsupportedNodeType = 2,
+    NotFoundInSchema = 4,
+    OperationFailed = 5
+}
+```
+
+#### RecipeSchemaEditor Methods Used Below
+
+| Method | Description |
+|---|---|
+| `ClearSchema()` | Removes all items currently configured in the schema |
+| `AddRecipeItems(RecipeItemToAdd[])` | Adds a batch of items (full subtree or selective data items) to the schema in a single call |
+
 ## Understanding Data Items
 
 ### What is a Data Item?
@@ -1378,6 +1426,82 @@ public class RecipeList : BaseNetLogic
 ```
 
 ## Practical Examples
+
+### Configure a Recipe Schema at Design Time
+
+Use `RecipeSchema.Editor` from a Design Time NetLogic to (re)build a schema's item structure: import one item's full subtree, and import only selected data items from other items.
+
+```csharp
+public class RecipeSchemaLogic : BaseNetLogic
+{
+    // Configures MyRecipeSchema at design time: MyMotor1 gets its full subtree, MyMotor2/MyMotor3 get only selected data items.
+    [ExportMethod]
+    public void ConfigureMotorRecipeSchema()
+    {
+        if (LogicObject.Owner is not RecipeSchema recipeSchema)
+        {
+            Log.Error("RecipeSchemaLogic", "Owner is not a RecipeSchema");
+            return;
+        }
+
+        var editor = recipeSchema.Editor;
+
+        try
+        {
+            var clearResult = editor.ClearSchema();
+            if (clearResult != SchemaEditorResultCode.Success)
+            {
+                Log.Error("RecipeSchemaLogic", $"ClearSchema failed: {clearResult}");
+                return;
+            }
+
+            var itemsToAdd = new RecipeItemToAdd[]
+            {
+                // Full subtree: Enable, Speed, Acceleration
+                new(new string[] { "MyMotor1" }),
+                // Selective: Speed only
+                new(new string[] { "MyMotor2" }, new string[][] { new string[] { "Speed" } }),
+                // Selective: Acceleration only
+                new(new string[] { "MyMotor3" }, new string[][] { new string[] { "Acceleration" } })
+            };
+
+            var addResult = editor.AddRecipeItems(itemsToAdd);
+            switch (addResult)
+            {
+                case SchemaEditorResultCode.Success:
+                    Log.Info("RecipeSchemaLogic", "Recipe schema configured successfully");
+                    break;
+                case SchemaEditorResultCode.ItemNotFoundInTree:
+                    Log.Error("RecipeSchemaLogic", "AddRecipeItems failed: ItemNotFoundInTree (an item path was not found under TargetNode)");
+                    break;
+                case SchemaEditorResultCode.UnsupportedNodeType:
+                    Log.Error("RecipeSchemaLogic", "AddRecipeItems failed: UnsupportedNodeType (an item resolved to an unsupported node type)");
+                    break;
+                case SchemaEditorResultCode.NotFoundInSchema:
+                    Log.Error("RecipeSchemaLogic", "AddRecipeItems failed: NotFoundInSchema");
+                    break;
+                case SchemaEditorResultCode.OperationFailed:
+                    Log.Error("RecipeSchemaLogic", "AddRecipeItems failed: OperationFailed");
+                    break;
+                default:
+                    Log.Error("RecipeSchemaLogic", $"AddRecipeItems failed: {addResult}");
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("RecipeSchemaLogic", $"Unexpected exception configuring recipe schema: {ex.Message}");
+        }
+    }
+}
+```
+
+Here, the schema's `TargetNode` points at a folder containing `MyMotor1`, `MyMotor2` and `MyMotor3` (each with `Enable`, `Speed` and `Acceleration` variables):
+- `MyMotor1` is added with no `DataItemsBrowsePaths` — its entire subtree (`Enable`, `Speed`, `Acceleration`) is imported.
+- `MyMotor2` and `MyMotor3` are added with an explicit `DataItemsBrowsePaths`, so only `Speed` (respectively `Acceleration`) is imported for them.
+
+> [!NOTE]
+> Calling `ClearSchema()` before `AddRecipeItems(...)` resets the schema's item structure before rebuilding it, which is useful when re-running this logic (e.g. after changing which items/data items should be included).
 
 ### Checking if a Recipe Exists
 
